@@ -6,7 +6,7 @@
 export async function onRequestGet(context) {
   const { env } = context;
   const token = env.NOTION_TOKEN;
-  const databaseId = env.NOTION_DATABASE_ID || "424fc842aef98129b69ff9d254660263";
+  const databaseId = env.NOTION_DATABASE_ID || "424fc842aef98108bf21fb4386b65303";
 
   if (!token) {
     return jsonResponse({
