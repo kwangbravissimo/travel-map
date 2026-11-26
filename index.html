@@ -18,9 +18,12 @@
       top: 14px;
       left: 14px;
       z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       background: rgba(255, 255, 255, 0.9);
       backdrop-filter: blur(8px);
-      padding: 10px 14px;
+      padding: 8px 12px;
       border-radius: 10px;
       box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
       font-size: 13px;
@@ -29,6 +32,18 @@
     .hud strong {
       color: #ef4444;
       font-size: 15px;
+    }
+    .refresh-btn {
+      border: none;
+      background: rgba(0, 0, 0, 0.06);
+      color: #374151;
+      border-radius: 6px;
+      padding: 3px 7px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .refresh-btn:hover {
+      background: rgba(0, 0, 0, 0.12);
     }
   </style>
   <script>
@@ -49,17 +64,30 @@
 </head>
 <body>
   <div class="hud">
-    🗺️ 已点亮城市：<strong id="count">0</strong>
+    <span>🗺️ 已点亮：<strong id="count">0</strong></span>
+    <button class="refresh-btn" id="refreshBtn" title="从 Notion 同步最新记录">🔄 同步</button>
   </div>
   <div id="container"></div>
 
   <script>
+    // 省级行政区前缀映射：支持在表格里直接写省份（如"山东"）点亮全省，或写具体城市（如"青岛"）点亮单市
+    const PROVINCE_PREFIX = {
+      "北京": "11", "天津": "12", "河北": "13", "山西": "14", "内蒙古": "15",
+      "辽宁": "21", "吉林": "22", "黑龙江": "23", "上海": "31", "江苏": "32",
+      "浙江": "33", "安徽": "34", "福建": "35", "江西": "36", "山东": "37",
+      "河南": "41", "湖北": "42", "湖南": "43", "广东": "44", "广西": "45",
+      "海南": "46", "重庆": "50", "四川": "51", "贵州": "52", "云南": "53",
+      "西藏": "54", "陕西": "61", "甘肃": "62", "青海": "63", "宁夏": "64",
+      "新疆": "65", "台湾": "71", "香港": "81", "澳门": "82"
+    };
+
     // 2. 默认兜底城市列表；部署到 Cloudflare Pages 后会自动从 /api/cities 实时读取 Notion 数据库
     let VISITED_CITIES = [
       "北京"
     ];
 
     const countEl = document.getElementById("count");
+    const refreshBtn = document.getElementById("refreshBtn");
     countEl.textContent = VISITED_CITIES.length;
 
     const map = new AMap.Map("container", {
@@ -69,18 +97,28 @@
       mapStyle: "amap://styles/169f674a7ab2bf940f8234a8f6a47dbe"
     });
 
+    function matchVisited(data) {
+      const name = data.NAME_CHN || "";
+      const adcode = String(data.adcode || "");
+      return VISITED_CITIES.some((entry) => {
+        const clean = entry.replace(/(省|市|自治区|特别行政区)$/, "");
+        if (PROVINCE_PREFIX[clean] && adcode.startsWith(PROVINCE_PREFIX[clean])) {
+          return true;
+        }
+        return name.includes(entry) || (clean && name.includes(clean));
+      });
+    }
+
     function buildLayerStyles() {
       return {
         "stroke-width": 0.8,
         "province-stroke": "rgba(255, 255, 255, 0.45)",
         "city-stroke": "rgba(255, 255, 255, 0.2)",
         "fill": function (data) {
-          const name = data.NAME_CHN || "";
-          const isVisited = VISITED_CITIES.some((city) => name.includes(city));
-          if (isVisited) {
-            return "rgba(239, 68, 68, 0.35)"; // 已点亮城市颜色（珊瑚红，半透明）
+          if (matchVisited(data)) {
+            return "rgba(239, 68, 68, 0.35)"; // 已点亮区域颜色（珊瑚红，半透明）
           }
-          return "rgba(0, 0, 0, 0)"; // 未去过的城市保持透明，透出你的自定义底图样式
+          return "rgba(0, 0, 0, 0)"; // 未去过的区域保持透明，透出你的自定义底图样式
         }
       };
     }
@@ -96,19 +134,29 @@
 
     map.add(distCountry);
 
-    // 4. 从 Cloudflare Pages Function (/api/cities) 实时同步 Notion 数据库中"已去过"的城市
-    if (location.protocol.startsWith("http")) {
-      fetch("/api/cities", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
+    async function syncCities() {
+      if (!location.protocol.startsWith("http")) return;
+      refreshBtn.textContent = "⏳";
+      try {
+        const res = await fetch("/api/cities?t=" + Date.now(), { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
           if (data && Array.isArray(data.cities)) {
             VISITED_CITIES = data.cities;
             countEl.textContent = VISITED_CITIES.length;
             distCountry.setStyles(buildLayerStyles());
           }
-        })
-        .catch(() => {});
+        }
+      } catch (_) {
+      } finally {
+        refreshBtn.textContent = "🔄 同步";
+      }
     }
+
+    // 4. 页面加载时同步、点击按钮手动同步、以及每 15 秒自动同步一次
+    syncCities();
+    refreshBtn.addEventListener("click", syncCities);
+    setInterval(syncCities, 15000);
   </script>
 </body>
 </html>
