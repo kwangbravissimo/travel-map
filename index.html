@@ -171,7 +171,7 @@
     document.write(
       '<script src="https://webapi.amap.com/maps?v=2.0&key=' +
       encodeURIComponent(AMAP_KEY) +
-      '&plugin=AMap.DistrictSearch,AMap.PlaceSearch,AMap.Geocoder"><\/script>'
+      '&plugin=AMap.DistrictSearch,AMap.PlaceSearch,AMap.Geocoder,AMap.AutoComplete"><\/script>'
     );
   </script>
 </head>
@@ -247,6 +247,7 @@
       subdistrict: 0
     });
     const placeSearch = new AMap.PlaceSearch({ pageSize: 6 });
+    const autoComplete = new AMap.AutoComplete({ city: "全国" });
     const geocoder = new AMap.Geocoder();
 
     function getRegionItems() {
@@ -395,22 +396,40 @@
       }
     }
 
-    function runSearch() {
-      const kw = searchInput.value.trim();
-      if (!kw) return;
+    let searchTimer = null;
+    let searchSeq = 0;
 
-      resultsBox.innerHTML = '<div class="result-item"><div class="result-sub">搜索中…</div></div>';
-      resultsBox.classList.add("open");
+    function runSearch(isAuto = false) {
+      const kw = searchInput.value.trim();
+      if (!kw) {
+        resultsBox.classList.remove("open");
+        return;
+      }
+
+      const seq = ++searchSeq;
+      if (!isAuto) {
+        resultsBox.innerHTML = '<div class="result-item"><div class="result-sub">搜索中…</div></div>';
+        resultsBox.classList.add("open");
+      }
       previewBox.classList.remove("open");
 
       const combined = [];
+      const seen = new Set();
       let pending = 2;
+
+      const pushUnique = (item) => {
+        const key = `${item.type}:${item.name}:${item.coords}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        combined.push(item);
+      };
 
       const finishOne = () => {
         pending -= 1;
-        if (pending > 0) return;
+        if (pending > 0 || seq !== searchSeq) return;
         if (combined.length === 0) {
           resultsBox.innerHTML = '<div class="result-item"><div class="result-sub">未找到匹配结果</div></div>';
+          resultsBox.classList.add("open");
           return;
         }
         resultsBox.innerHTML = "";
@@ -427,16 +446,17 @@
           el.addEventListener("click", () => openPreview(item));
           resultsBox.appendChild(el);
         });
+        resultsBox.classList.add("open");
       };
 
       districtSearch.search(kw, (status, result) => {
         if (status === "complete" && result.districtList) {
-          result.districtList.slice(0, 3).forEach((d) => {
-            combined.push({
+          result.districtList.slice(0, 4).forEach((d) => {
+            pushUnique({
               name: d.name,
               type: "行政区",
               sub: `行政区 · ${d.level}`,
-              region: d.name,
+              region: "中国",
               coords: "",
               center: d.center ? [d.center.lng, d.center.lat] : null
             });
@@ -445,16 +465,21 @@
         finishOne();
       });
 
-      placeSearch.search(kw, (status, result) => {
-        if (status === "complete" && result.poiList?.pois) {
-          result.poiList.pois.slice(0, 5).forEach((p) => {
-            combined.push({
+      const poiSearcher = isAuto ? autoComplete : placeSearch;
+      poiSearcher.search(kw, (status, result) => {
+        if (status === "complete") {
+          const list = isAuto ? (result.tips || []) : (result.poiList?.pois || []);
+          list.slice(0, 6).forEach((p) => {
+            if (!p.location) return;
+            pushUnique({
               name: p.name,
               type: "地点",
-              sub: [p.cityname, p.adname, p.address].filter(Boolean).join(" · "),
-              region: p.cityname || p.pname || "",
-              coords: p.location ? `${p.location.lng},${p.location.lat}` : "",
-              center: p.location ? [p.location.lng, p.location.lat] : null
+              sub: isAuto
+                ? [p.district, p.address].filter(Boolean).join(" · ")
+                : [p.cityname, p.adname, p.address].filter(Boolean).join(" · "),
+              region: "中国",
+              coords: `${p.location.lng},${p.location.lat}`,
+              center: [p.location.lng, p.location.lat]
             });
           });
         }
@@ -474,7 +499,7 @@
             name: regionName,
             type: "行政区",
             sub: [comp.province, comp.city, comp.district].filter(Boolean).join(" / "),
-            region: comp.province || "",
+            region: comp.country || "中国",
             coords: "",
             center: lnglat
           });
@@ -482,9 +507,16 @@
       });
     });
 
-    searchBtn.addEventListener("click", runSearch);
+    searchBtn.addEventListener("click", () => runSearch(false));
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => runSearch(true), 250);
+    });
     searchInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runSearch();
+      if (e.key === "Enter") {
+        clearTimeout(searchTimer);
+        runSearch(false);
+      }
     });
     cancelBtn.addEventListener("click", () => {
       previewBox.classList.remove("open");
