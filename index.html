@@ -54,12 +54,13 @@
   <div id="container"></div>
 
   <script>
-    // 2. 在这里维护你去过的城市列表（支持城市名，如 "北京"、"成都"、"杭州"）
-    const VISITED_CITIES = [
+    // 2. 默认兜底城市列表；部署到 Cloudflare Pages 后会自动从 /api/cities 实时读取 Notion 数据库
+    let VISITED_CITIES = [
       "北京"
     ];
 
-    document.getElementById("count").textContent = VISITED_CITIES.length;
+    const countEl = document.getElementById("count");
+    countEl.textContent = VISITED_CITIES.length;
 
     const map = new AMap.Map("container", {
       zoom: 4.3,
@@ -68,13 +69,8 @@
       mapStyle: "amap://styles/169f674a7ab2bf940f8234a8f6a47dbe"
     });
 
-    // 3. 行政区划图层（depth: 2 表示渲染到地级市级别）
-    const distCountry = new AMap.DistrictLayer.Country({
-      zIndex: 10,
-      zooms: [2, 15],
-      SOC: "CHN",
-      depth: 2,
-      styles: {
+    function buildLayerStyles() {
+      return {
         "stroke-width": 0.8,
         "province-stroke": "rgba(255, 255, 255, 0.45)",
         "city-stroke": "rgba(255, 255, 255, 0.2)",
@@ -86,10 +82,33 @@
           }
           return "rgba(0, 0, 0, 0)"; // 未去过的城市保持透明，透出你的自定义底图样式
         }
-      }
+      };
+    }
+
+    // 3. 行政区划图层（depth: 2 表示渲染到地级市级别）
+    const distCountry = new AMap.DistrictLayer.Country({
+      zIndex: 10,
+      zooms: [2, 15],
+      SOC: "CHN",
+      depth: 2,
+      styles: buildLayerStyles()
     });
 
     map.add(distCountry);
+
+    // 4. 从 Cloudflare Pages Function (/api/cities) 实时同步 Notion 数据库中"已去过"的城市
+    if (location.protocol.startsWith("http")) {
+      fetch("/api/cities", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.cities)) {
+            VISITED_CITIES = data.cities;
+            countEl.textContent = VISITED_CITIES.length;
+            distCountry.setStyles(buildLayerStyles());
+          }
+        })
+        .catch(() => {});
+    }
   </script>
 </body>
 </html>
