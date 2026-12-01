@@ -1,7 +1,7 @@
 /**
  * Cloudflare Pages Function: /api/cities
  * - GET:  Queries Notion database for rows where 状态 = "已去过"
- * - POST: Creates a new row in Notion database with 状态 = "已去过"
+ * - POST: Creates a new row in Notion database with 状态 = "已去过" (schema-aware)
  */
 export async function onRequestGet(context) {
   const { env } = context;
@@ -60,14 +60,23 @@ export async function onRequestGet(context) {
         if (!name) continue;
 
         const type = props["类型"]?.select?.name || "行政区";
-        const coords = (props["坐标"]?.rich_text || [])
+        let coords = (props["坐标"]?.rich_text || [])
           .map((t) => t.plain_text)
           .join("")
           .trim();
-        const note = (props["备注"]?.rich_text || [])
+        let note = (props["备注"]?.rich_text || [])
           .map((t) => t.plain_text)
           .join("")
           .trim();
+
+        // Fallback: if 坐标 column was removed, extract [coords:lng,lat] from 备注
+        if (!coords && note) {
+          const match = note.match(/\[coords:([0-9.\-]+,[0-9.\-]+)\]/);
+          if (match) {
+            coords = match[1];
+            note = note.replace(match[0], "").trim();
+          }
+        }
 
         items.push({ id: page.id, name, type, coords, note });
       }
@@ -103,31 +112,43 @@ export async function onRequestPost(context) {
     const type = payload.type === "地点" ? "地点" : "行政区";
     const coords = String(payload.coords || "").trim();
     const region = String(payload.region || "").trim();
-    const note = String(payload.note || "").trim();
+    let note = String(payload.note || "").trim();
 
     if (!name) {
       return jsonResponse({ error: "name is required" }, 400);
     }
 
+    // Fetch current database schema so deleted columns never break page creation
+    const dbRes = await fetch(
+      `https://api.notion.com/v1/databases/${databaseId}`,
+      { headers: notionHeaders(token) }
+    );
+    const dbData = dbRes.ok ? await dbRes.json() : null;
+    const schema = dbData?.properties || {};
+
     const properties = {
       "城市": {
         title: [{ text: { content: name } }]
-      },
-      "状态": {
-        select: { name: "已去过" }
-      },
-      "类型": {
-        select: { name: type }
       }
     };
 
-    if (coords) {
-      properties["坐标"] = { rich_text: [{ text: { content: coords } }] };
+    if (schema["状态"]) {
+      properties["状态"] = { select: { name: "已去过" } };
     }
-    if (region) {
+    if (schema["类型"]) {
+      properties["类型"] = { select: { name: type } };
+    }
+    if (coords) {
+      if (schema["坐标"]) {
+        properties["坐标"] = { rich_text: [{ text: { content: coords } }] };
+      } else if (schema["备注"]) {
+        note = note ? `${note} [coords:${coords}]` : `[coords:${coords}]`;
+      }
+    }
+    if (region && schema["国家/地区"]) {
       properties["国家/地区"] = { rich_text: [{ text: { content: region } }] };
     }
-    if (note) {
+    if (note && schema["备注"]) {
       properties["备注"] = { rich_text: [{ text: { content: note } }] };
     }
 
