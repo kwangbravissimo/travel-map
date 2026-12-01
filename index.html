@@ -142,6 +142,13 @@
       gap: 6px;
       justify-content: flex-end;
     }
+    .status-msg {
+      font-size: 12px;
+      margin-top: 6px;
+      color: #ef4444;
+      display: none;
+    }
+    .status-msg.open { display: block; }
     .poi-pin {
       width: 12px;
       height: 12px;
@@ -200,6 +207,7 @@
         <button class="btn" id="cancelBtn">取消</button>
         <button class="btn btn-primary" id="saveBtn">✨ 点亮并存到 Notion</button>
       </div>
+      <div class="status-msg" id="statusMsg"></div>
     </div>
   </div>
 
@@ -234,6 +242,7 @@
     const noteInput = document.getElementById("noteInput");
     const cancelBtn = document.getElementById("cancelBtn");
     const saveBtn = document.getElementById("saveBtn");
+    const statusMsg = document.getElementById("statusMsg");
 
     const map = new AMap.Map("container", {
       zoom: 4.3,
@@ -389,6 +398,8 @@
       previewBadge.className = "badge " + (candidate.type === "地点" ? "badge-poi" : "badge-region");
       previewSub.textContent = candidate.sub || "";
       noteInput.value = "";
+      statusMsg.classList.remove("open");
+      statusMsg.textContent = "";
       previewBox.classList.add("open");
 
       if (candidate.center) {
@@ -527,6 +538,7 @@
       if (!selectedCandidate) return;
       saveBtn.disabled = true;
       saveBtn.textContent = "保存中…";
+      statusMsg.classList.remove("open");
       try {
         const res = await fetch("/api/cities", {
           method: "POST",
@@ -543,10 +555,13 @@
           previewBox.classList.remove("open");
           await syncCities();
         } else {
-          alert("保存失败，请检查 NOTION_TOKEN 与页面授权");
+          const errData = await res.json().catch(() => ({}));
+          statusMsg.textContent = `保存失败 (${res.status})：${errData.error || "请检查 Notion 授权"}`;
+          statusMsg.classList.add("open");
         }
       } catch (err) {
-        alert("网络错误：" + err);
+        statusMsg.textContent = "网络错误：" + err;
+        statusMsg.classList.add("open");
       } finally {
         saveBtn.disabled = false;
         saveBtn.textContent = "✨ 点亮并存到 Notion";
