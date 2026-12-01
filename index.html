@@ -556,7 +556,16 @@
           await syncCities();
         } else {
           const errData = await res.json().catch(() => ({}));
-          statusMsg.textContent = `保存失败 (${res.status})：${errData.error || "请检查 Notion 授权"}`;
+          let detailMsg = errData.error || "请检查 Notion 授权";
+          if (errData.detail) {
+            try {
+              const parsed = JSON.parse(errData.detail);
+              detailMsg = parsed.message || errData.detail;
+            } catch (_) {
+              detailMsg = errData.detail;
+            }
+          }
+          statusMsg.textContent = `保存失败 (${res.status})：${detailMsg}`;
           statusMsg.classList.add("open");
         }
       } catch (err) {
